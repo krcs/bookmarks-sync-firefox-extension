@@ -1,63 +1,25 @@
 body {
-  background-color: #060606;
-  color: white;
-  border: none;
-  display: block;
+    width: 320px;
+    padding: 12px 14px 14px;
 }
 
-.toolbar {
+.topbar {
     display: flex;
-    flex-direction: row;
-    flex-wrap: nowrap;
-    justify-content: start;
-    padding-bottom: 10px;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
 }
 
-button {
-  background-color: #5A5F73;
-  color: white;
-  border: none;
-  border-radius: 10px;
-  font-style: bold;
-  height: 32px;
-  width: 64px;
-  margin-right: 10px;
-  text-align: center;
-  text-decoration: none;
-  display: inline-block;
-  cursor: pointer;
-}
+.title { font-size: 14px; font-weight: 700; }
+#profile { font-size: 12px; overflow-wrap: anywhere; }
 
-#password {
-    background-color: #060606;
-    border-color: #525F73;
-    color: white;
-    outline: none;
-}
+.actions button { flex: 1; }
 
-.password {
-    margin-top: 5px;
+.confirm {
+    margin-top: 12px;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--panel);
 }
-
-label {
-  color: white;
-}
-
-button:hover {
-  background-color: #71768E;
-}
-
-button:active {
-  background-color: #424552;
-  color: #CCC;
-}
-
-textarea {
-  border-color: #5A5F73;
-  background-color: #060606;
-  color: #00AA00;
-  width: 100%;
-  padding :0;
-  margin: 0;
-  outline: none;
-}
+.confirm p { margin: 0; }

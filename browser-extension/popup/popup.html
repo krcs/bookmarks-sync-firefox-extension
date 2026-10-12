@@ -1,21 +1,58 @@
 <!doctype html>
 <html lang="en">
-    <head>
-        <meta charset="utf-8" />
-        <link rel="stylesheet" href="popup.css" >
-    </head>
-    <body>
-        <div class="toolbar">
-            <button id="saveBtn">Save</button>
-            <button id="loadBtn">Load</button>
-            <div class="password">
-                <label for="password">Password:</label>
-                <input type="password" id="password" name="password" />
+<head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="stylesheet" href="../ui.css" />
+    <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+    <header class="topbar">
+        <div>
+            <div class="title">Bookmarks-Sync</div>
+            <div id="profile" class="muted">…</div>
+        </div>
+        <button id="settingsBtn" class="icon" type="button" title="Settings" aria-label="Settings">⚙</button>
+    </header>
+
+    <section id="notConfigured" hidden>
+        <p>The extension is not configured yet.</p>
+        <button id="openSettingsBtn" class="primary" type="button">Open settings</button>
+    </section>
+
+    <section id="main" hidden>
+        <label for="password">Password</label>
+        <div class="input-row">
+            <input type="password" id="password" autocomplete="off" spellcheck="false" autofocus />
+            <button class="icon reveal" type="button" data-target="password" aria-label="Show password" title="Show password">👁</button>
+        </div>
+
+        <label class="checkbox">
+            <input type="checkbox" id="newPassword" /> Set new password
+        </label>
+
+        <div id="confirmRow" hidden>
+            <label for="confirm">Confirm password</label>
+            <input type="password" id="confirm" autocomplete="off" spellcheck="false" />
+            <div id="strength" class="hint"></div>
+        </div>
+
+        <div class="actions" id="actions">
+            <button id="saveBtn" class="primary" type="button" title="Encrypt the toolbar and upload it">Save</button>
+            <button id="loadBtn" type="button" title="Download and decrypt, then confirm">Load</button>
+        </div>
+
+        <div id="loadConfirm" class="confirm" hidden>
+            <p id="loadSummary"></p>
+            <div class="actions">
+                <button id="replaceBtn" class="danger" type="button">Replace toolbar</button>
+                <button id="cancelBtn" type="button">Cancel</button>
             </div>
         </div>
-        <div>
-            <textarea id="log" readonly></textarea>
-        </div>
-        <script src="popup.js"></script>
-    </body>
+    </section>
+
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <script type="module" src="popup.js"></script>
+</body>
 </html>

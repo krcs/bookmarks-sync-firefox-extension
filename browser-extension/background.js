@@ -1,168 +1,167 @@
-import { argon2id } from './lib/hash-wasm.esm.min.js';
+// Message router: the popup and the options page talk to this script only.
+// The password arrives with each request, is used for one operation and is never stored.
 
-const Encoder = new TextEncoder();
-const Decoder = new TextDecoder();
+import { loadConfig, validateConfig, MIN_PASSWORD_LENGTH, passwordStrength } from './config.js';
+import { encryptBackup, decryptBackup, CryptoError } from './crypto.js';
+import {
+    fetchBackup, uploadBackup, readToolbar, replaceToolbar, countBookmarks, SyncError,
+} from './sync.js';
 
-async function encrypt(content, password) {
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const key = await getKeyArgon2(password, salt);
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const contentBytes = Encoder.encode(content);
+const PREVIEW_TTL_MS = 2 * 60 * 1000;
 
-    const cipher = new Uint8Array(
-        await crypto.subtle.encrypt({
-            name: "AES-GCM",
-            iv,
-            additionalData: salt
-        }, key, contentBytes)
-    );
+let busy = false;
+// Decrypted backup kept between "preview" and "confirm load" so Argon2 runs once.
+// Holds bookmarks only (already plaintext in the browser), never the password or key.
+let pendingLoad = null;
 
-    return {
-        salt: bytesToBase64(salt),
-        iv: bytesToBase64(iv),
-        cipher: bytesToBase64(cipher),
-    };
-}
-
-async function decrypt(encryptedData, password) {
-    const salt = base64ToBytes(encryptedData.salt);
-    const key = await getKeyArgon2(password, salt);
-    const iv = base64ToBytes(encryptedData.iv);
-
-    const cipher = base64ToBytes(encryptedData.cipher);
-    const contentBytes = new Uint8Array(
-        await crypto.subtle.decrypt({
-            name: "AES-GCM",
-            iv,
-            additionalData: salt
-        }, key, cipher)
-    );
-
-    return Decoder.decode(contentBytes);
-}
-
-async function getKeyArgon2(password, salt) {
-    const derivedKeyBytes = await argon2id({
-        password,
-        salt,
-        parallelism: 4,
-        iterations: 3,
-        memorySize: 65536,
-        hashLength: 32,
-        outputType: 'binary'
-    });
-
-    return crypto.subtle.importKey(
-        "raw",
-        derivedKeyBytes,
-        {
-            name: "AES-GCM",
-            length: 256
-        },
-        false,
-        ["encrypt", "decrypt"]
-    );
-}
-
-function bytesToBase64(arr) {
-    return btoa(Array.from(arr, (b) => String.fromCharCode(b)).join(""));
-}
-
-function base64ToBytes(base64) {
-    return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-}
-
-async function importChildren(node, parentId) {
-    await clearTree(parentId);
-
-    for (let b of node.children)
-        await importTree(b, parentId);
-}
-
-async function importTree(node, parentId) {
-    const bookmark = await browser.bookmarks.create({
-        index: node.index,
-        title: node.title,
-        parentId: parentId,
-        type: node.type,
-        url: node.url
-    });
-
-    if (!node.children)
-        return;
-
-    for (let child of node.children)
-        await importTree(child, bookmark.id);
-}
-
-async function clearTree(folder) {
-    const tree = await browser.bookmarks.getSubTree(folder);
-    for (let node of tree[0].children)
-        await browser.bookmarks.removeTree(node.id);
-}
-
-browser.runtime.onMessage.addListener((data, sender, sendResponse) => {
-    const folder = "toolbar_____";
-
-    if (data.command === 'save') {
-        Promise.allSettled([
-            browser.storage.local.get(),
-            browser.bookmarks.getSubTree(folder)
-            .then((tree) => {
-                return encrypt(JSON.stringify(tree[0]), data.password);
-            })])
-            .then((data) => {
-                const url = `${data[0].value.server}/save/${data[0].value.id}`;
-                return fetch(url, {
-                    method: "post",
-                    cache: "no-cache",
-                    headers: {
-                        'Authorization': `Bearer ${data[0].value.token}`,
-                        'Content-Type': 'application/json'
-                    },
-                    redirect: "follow",
-                    referrerPolicy: "no-referrer",
-                    body: JSON.stringify(data[1].value)
-                });
-            })
-            .then(() => {
-                sendResponse({ error: false, message: "Ok" });
-            })
-            .catch((err) => {
-                sendResponse({ error: true, message: err.message });
-                console.error(err);
-            });
-    } else if (data.command === 'load') {
-        browser.storage.local.get()
-            .then((settings) => {
-                const url = `${settings.server}/get/${settings.id}`;
-                return fetch(url, {
-                    method: "get",
-                    cache: "no-cache",
-                    headers: {
-                        'Authorization': `Bearer ${settings.token}`,
-                        'Content-Type': 'application/json'
-                    },
-                    redirect: "follow",
-                    referrerPolicy: "no-referrer"
-                });
-            })
-            .then((response) => {
-                return response.json();
-            })
-            .then((response) => {
-                return decrypt(response, data.password);
-            })
-            .then((bookmarks) => {
-                return importChildren(JSON.parse(bookmarks), folder);
-            })
-            .then(() => {
-                sendResponse({ error: false, message: "Ok" });
-            })
-            .catch((err) => {
-                sendResponse({ error: true, message: err.message });
-                console.error(err);
-            });
+class AppError extends Error {
+    constructor(code, message, extra = {}) {
+        super(message);
+        this.code = code;
+        Object.assign(this, extra);
     }
-    return true;
+}
+
+async function requireConfig() {
+    const { ok, config } = await loadConfig();
+    if (!ok)
+        throw new AppError('NOT_CONFIGURED', 'Set the server address, Id and token in the extension settings first.');
+    return config;
+}
+
+function requirePassword(password) {
+    if (typeof password !== 'string' || password.length === 0)
+        throw new AppError('NO_PASSWORD', 'Enter the password.');
+}
+
+// ------------------------------------------------------------------ commands
+
+async function save({ password, newPassword = false, confirm = '' }) {
+    const config = await requireConfig();
+    requirePassword(password);
+
+    const existing = await fetchBackup(config);
+
+    if (existing && !newPassword) {
+        // Make sure the password matches the backup we are about to overwrite.
+        try {
+            await decryptBackup(existing, password);
+        } catch (err) {
+            if (err.code === 'WRONG_PASSWORD')
+                throw new AppError('WRONG_PASSWORD',
+                    `The password does not match the backup stored for "${config.id}". ` +
+                    'Tick "Set new password" to replace it with a new one.');
+            throw new AppError('EXISTING_UNREADABLE',
+                `The stored backup cannot be read (${err.message}). Tick "Set new password" to overwrite it.`);
+        }
+    } else {
+        // First backup for this Id, or an explicit password change.
+        if (!confirm)
+            throw new AppError('NEEDS_CONFIRM', existing
+                ? 'Confirm the new password.'
+                : `No backup exists for "${config.id}" yet. Confirm the password to create it.`);
+        if (confirm !== password)
+            throw new AppError('CONFIRM_MISMATCH', 'The passwords do not match.');
+        if (!passwordStrength(password).ok)
+            throw new AppError('WEAK_PASSWORD', `Use at least ${MIN_PASSWORD_LENGTH} characters — a few random words work well.`);
+    }
+
+    const root = await readToolbar();
+    const count = countBookmarks(root);
+    const envelope = await encryptBackup({ savedAt: new Date().toISOString(), count, root }, password);
+    await uploadBackup(config, envelope);
+    pendingLoad = null;
+
+    return { message: `Saved ${count} bookmarks to "${config.id}".` };
+}
+
+async function preview({ password }) {
+    const config = await requireConfig();
+    requirePassword(password);
+
+    const envelope = await fetchBackup(config);
+    if (!envelope)
+        throw new AppError('NO_BACKUP', `No backup is stored for "${config.id}".`);
+
+    const backup = await decryptBackup(envelope, password);
+    const count = backup.count ?? countBookmarks(backup.root);
+    const localCount = countBookmarks(await readToolbar());
+    const nonce = crypto.randomUUID();
+    pendingLoad = { nonce, id: config.id, root: backup.root, expires: Date.now() + PREVIEW_TTL_MS };
+
+    return { nonce, savedAt: backup.savedAt, count, localCount };
+}
+
+async function confirmLoad({ nonce }) {
+    const config = await requireConfig();
+    const pending = pendingLoad;
+    pendingLoad = null;
+    if (!pending || pending.nonce !== nonce || pending.id !== config.id || Date.now() > pending.expires)
+        throw new AppError('PREVIEW_EXPIRED', 'The preview expired. Click Load again.');
+
+    const stats = await replaceToolbar(pending.root);
+    let message = `Loaded ${stats.created} bookmarks.`;
+    if (stats.skipped)
+        message += ` ${stats.skipped} skipped (${stats.examples.join('; ')}).`;
+    return { message, skipped: stats.skipped };
+}
+
+function cancelLoad() {
+    pendingLoad = null;
+    return { message: 'Cancelled.' };
+}
+
+async function testConnection({ settings }) {
+    const { ok, errors, config } = validateConfig(settings);
+    if (!ok)
+        throw new AppError('INVALID_SETTINGS', Object.values(errors)[0]);
+    const envelope = await fetchBackup(config);
+    if (!envelope)
+        return { message: `Connected. No backup is stored for "${config.id}" yet.` };
+    if (envelope.v !== 2)
+        return { message: `Connected. The backup stored for "${config.id}" is in an unsupported format; the next Save (with "Set new password") replaces it.` };
+    return { message: `Connected. A backup exists for "${config.id}".` };
+}
+
+async function status() {
+    const { ok, config } = await loadConfig();
+    return { configured: ok, id: config.id, server: ok ? new URL(config.server).host : '', busy };
+}
+
+const COMMANDS = {
+    save, preview, confirmLoad, cancelLoad, testConnection, status,
+};
+const EXCLUSIVE = new Set(['save', 'preview', 'confirmLoad', 'testConnection']);
+
+async function handle(message) {
+    const command = COMMANDS[message?.command];
+    if (!command)
+        throw new AppError('UNKNOWN_COMMAND', 'Unknown command.');
+    if (!EXCLUSIVE.has(message.command))
+        return command(message);
+    if (busy)
+        throw new AppError('BUSY', 'Another operation is still running.');
+    busy = true;
+    try {
+        return await command(message);
+    } finally {
+        busy = false;
+    }
+}
+
+browser.runtime.onMessage.addListener((message, sender) => {
+    if (sender.id !== browser.runtime.id)
+        return undefined;
+    return handle(message)
+        .then((result) => ({ ok: true, ...result }))
+        .catch((err) => {
+            const known = err instanceof AppError || err instanceof CryptoError || err instanceof SyncError;
+            if (!known)
+                console.error(err);
+            return {
+                ok: false,
+                code: err.code || 'ERROR',
+                message: known ? err.message : `Unexpected error: ${err?.message || err}`,
+            };
+        });
 });
