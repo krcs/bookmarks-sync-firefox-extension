@@ -53,8 +53,8 @@ cannot be read. Overwrite such a backup with *Set new password* in the popup.
 ## Third-party code
 
 `browser-extension/lib/hash-wasm.esm.min.js` is the unmodified `dist/index.esm.min.js` from
-[hash-wasm](https://www.npmjs.com/package/hash-wasm) **4.12.0** (MIT),
-SHA-256 `81ad292c6823ea75efef9afe5cbedc5c6c5a85113b32a97b74f5353097a95211`.
+[hash-wasm](https://www.npmjs.com/package/hash-wasm) **4.13.0** (MIT),
+SHA-256 `694548e2f0a9399fdbe4990165439a8931e6d3559aeb5a712b259b06e67461c4`.
 
 ## Tests
 
