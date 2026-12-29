@@ -1,9 +1,9 @@
 {
-    "manifest_version": 2,
+    "manifest_version": 3,
     "name": "Bookmarks-Sync",
     "description": "Encrypts the bookmarks toolbar locally (Argon2id + AES-256-GCM) and syncs it through your own server.",
     "author": "K!2026",
-    "version": "2.1.0",
+    "version": "3.0.0",
 
     "icons": {
         "48": "icons/BookmarkIcon-48.png"
@@ -13,21 +13,25 @@
         "gecko": {
             "id": "{796df194-6518-4b20-a8ee-557399cb5a8e}",
             "strict_min_version": "128.0",
-             "data_collection_permissions": {
-                 "required": ["none"]
-             }
+            "data_collection_permissions": {
+                "required": ["none"]
+            }
         }
     },
+    "minimum_chrome_version": "121",
 
     "permissions": ["bookmarks", "storage"],
 
-    "content_security_policy": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none';",
-
-    "options_ui": {
-        "page": "settings/settings.html"
+    "content_security_policy": {
+        "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none';"
     },
 
-    "browser_action": {
+    "options_ui": {
+        "page": "settings/settings.html",
+        "open_in_tab": false
+    },
+
+    "action": {
         "default_title": "Bookmarks-Sync",
         "default_popup": "popup/popup.html",
         "default_icon": {
@@ -36,8 +40,8 @@
     },
 
     "background": {
+        "service_worker": "background.js",
         "scripts": ["background.js"],
-        "persistent": false,
         "type": "module"
     }
 }

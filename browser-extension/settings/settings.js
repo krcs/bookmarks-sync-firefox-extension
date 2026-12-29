@@ -1,3 +1,4 @@
+import { ext } from '../browser-api.js';
 import { validateConfig, saveConfig } from '../config.js';
 
 const $ = (id) => document.getElementById(id);
@@ -29,7 +30,7 @@ function setFormDisabled(disabled) {
 setFormDisabled(true);
 document.addEventListener('DOMContentLoaded', async () => {
     try {
-        const stored = await browser.storage.local.get(['server', 'id', 'token']);
+        const stored = await ext.storage.local.get(['server', 'id', 'token']);
         fields.server.value = String(stored.server ?? '').trim();
         fields.id.value = stored.id ?? '';
         fields.token.value = stored.token ?? '';
@@ -68,7 +69,7 @@ $('testBtn').addEventListener('click', async () => {
     btn.disabled = true;
     setStatus('Connecting…', 'busy');
     try {
-        const response = await browser.runtime.sendMessage({ command: 'testConnection', settings });
+        const response = await ext.runtime.sendMessage({ command: 'testConnection', settings });
         setStatus(response.message, response.ok ? 'ok' : 'error');
     } catch (err) {
         setStatus(err?.message || String(err), 'error');

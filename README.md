@@ -1,7 +1,31 @@
 # Bookmarks-Sync
 
-Firefox extension that encrypts the bookmarks toolbar locally and stores it on your own
-Cloudflare Worker (Workers KV). The server only ever sees ciphertext.
+Browser extension for Firefox and Chromium-based browsers (Chrome, Edge, Brave, Opera, Vivaldi)
+that encrypts the bookmarks toolbar locally and stores it on your own Cloudflare Worker
+(Workers KV). The server only ever sees ciphertext.
+
+One code base and one Manifest V3 `manifest.json` serve both browser families: Firefox (128+)
+runs `background.js` as an event page (`background.scripts`), Chromium (121+) as a service
+worker (`background.service_worker`); each browser ignores the other key.
+
+## Installing
+
+* **Firefox** – sign the `browser-extension` folder on addons.mozilla.org (unlisted is fine) and
+  install the signed `.xpi`. For a quick test: `about:debugging` → *Load Temporary Add-on* →
+  `browser-extension/manifest.json`.
+* **Chrome / Edge / Brave / …** – open the extensions page (`chrome://extensions`, `edge://extensions`),
+  switch on *Developer mode*, click *Load unpacked* and pick the `browser-extension` folder.
+
+## Browser differences
+
+| | Firefox | Chromium browsers |
+| --- | --- | --- |
+| Synced folder | Bookmarks Toolbar | Bookmarks bar (the account-synced one if Chrome keeps two) |
+| Separators | Saved and restored | Not supported by Chromium; left out on Load and reported |
+| Firefox-only URLs (`place:` queries) | Restored | Restored where Chromium accepts them, otherwise skipped and reported |
+
+A backup saved in one browser can be loaded in the other. Use the same Id to share bookmarks
+between browsers, or a different Id per browser to keep them separate.
 
 ## Settings
 
@@ -58,4 +82,9 @@ SHA-256 `694548e2f0a9399fdbe4990165439a8931e6d3559aeb5a712b259b06e67461c4`.
 
 ## Tests
 
-`node --test "tests-node/*.test.mjs"` runs the crypto and sync tests (Node 22+), using a mocked `browser` API.
+* `npm test` – crypto and sync tests (Node 22+) against mocked Firefox and Chromium APIs.
+* `npm run test:e2e` – loads the unpacked extension in real Chromium (Playwright) and runs
+  settings → save → load against a local mock worker, including a backup made in Firefox.
+  Needs `npm install` and `npx playwright install chromium` once.
+* `npm run lint:firefox` – Mozilla's add-on linter. The only expected warning is
+  `"/background/service_worker" is not supported` (Firefox uses `background.scripts`).

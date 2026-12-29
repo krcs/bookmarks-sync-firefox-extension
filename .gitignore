@@ -2,3 +2,4 @@ tests/
 web-ext-artifacts/
 *.zip
 node_modules/
+tests-e2e/screenshots/

@@ -1,6 +1,8 @@
 // Message router: the popup and the options page talk to this script only.
 // The password arrives with each request, is used for one operation and is never stored.
+// Runs as an event page in Firefox and as a service worker in Chromium browsers.
 
+import { ext } from './browser-api.js';
 import { loadConfig, validateConfig, MIN_PASSWORD_LENGTH, passwordStrength } from './config.js';
 import { encryptBackup, decryptBackup, CryptoError } from './crypto.js';
 import {
@@ -10,9 +12,39 @@ import {
 const PREVIEW_TTL_MS = 2 * 60 * 1000;
 
 let busy = false;
+
 // Decrypted backup kept between "preview" and "confirm load" so Argon2 runs once.
 // Holds bookmarks only (already plaintext in the browser), never the password or key.
-let pendingLoad = null;
+// Chromium may stop the service worker while the user reads the preview, so it is also
+// kept in storage.session (memory only, cleared when the browser closes).
+const PENDING_KEY = 'pendingLoad';
+let pendingMemory = null;
+
+async function setPending(pending) {
+    pendingMemory = pending;
+    try {
+        if (pending)
+            await ext.storage.session.set({ [PENDING_KEY]: pending });
+        else
+            await ext.storage.session.remove(PENDING_KEY);
+    } catch {
+        // storage.session unavailable or over quota: the in-memory copy still works
+        // as long as the background script stays alive.
+    }
+}
+
+async function takePending() {
+    let pending = pendingMemory;
+    if (!pending) {
+        try {
+            pending = (await ext.storage.session.get(PENDING_KEY))[PENDING_KEY] ?? null;
+        } catch {
+            pending = null;
+        }
+    }
+    await setPending(null);
+    return pending;
+}
 
 class AppError extends Error {
     constructor(code, message, extra = {}) {
@@ -70,7 +102,7 @@ async function save({ password, newPassword = false, confirm = '' }) {
     const count = countBookmarks(root);
     const envelope = await encryptBackup({ savedAt: new Date().toISOString(), count, root }, password);
     await uploadBackup(config, envelope);
-    pendingLoad = null;
+    await setPending(null);
 
     return { message: `Saved ${count} bookmarks to "${config.id}".` };
 }
@@ -87,15 +119,14 @@ async function preview({ password }) {
     const count = backup.count ?? countBookmarks(backup.root);
     const localCount = countBookmarks(await readToolbar());
     const nonce = crypto.randomUUID();
-    pendingLoad = { nonce, id: config.id, root: backup.root, expires: Date.now() + PREVIEW_TTL_MS };
+    await setPending({ nonce, id: config.id, root: backup.root, expires: Date.now() + PREVIEW_TTL_MS });
 
     return { nonce, savedAt: backup.savedAt, count, localCount };
 }
 
 async function confirmLoad({ nonce }) {
     const config = await requireConfig();
-    const pending = pendingLoad;
-    pendingLoad = null;
+    const pending = await takePending();
     if (!pending || pending.nonce !== nonce || pending.id !== config.id || Date.now() > pending.expires)
         throw new AppError('PREVIEW_EXPIRED', 'The preview expired. Click Load again.');
 
@@ -103,11 +134,13 @@ async function confirmLoad({ nonce }) {
     let message = `Loaded ${stats.created} bookmarks.`;
     if (stats.skipped)
         message += ` ${stats.skipped} skipped (${stats.examples.join('; ')}).`;
+    if (stats.separators)
+        message += ` ${stats.separators} separator${stats.separators === 1 ? '' : 's'} left out (not supported in this browser).`;
     return { message, skipped: stats.skipped };
 }
 
-function cancelLoad() {
-    pendingLoad = null;
+async function cancelLoad() {
+    await setPending(null);
     return { message: 'Cancelled.' };
 }
 
@@ -149,19 +182,24 @@ async function handle(message) {
     }
 }
 
-browser.runtime.onMessage.addListener((message, sender) => {
-    if (sender.id !== browser.runtime.id)
-        return undefined;
-    return handle(message)
-        .then((result) => ({ ok: true, ...result }))
-        .catch((err) => {
-            const known = err instanceof AppError || err instanceof CryptoError || err instanceof SyncError;
-            if (!known)
-                console.error(err);
-            return {
-                ok: false,
-                code: err.code || 'ERROR',
-                message: known ? err.message : `Unexpected error: ${err?.message || err}`,
-            };
-        });
+function toResponse(err) {
+    const known = err instanceof AppError || err instanceof CryptoError || err instanceof SyncError;
+    if (!known)
+        console.error(err);
+    return {
+        ok: false,
+        code: err?.code || 'ERROR',
+        message: known ? err.message : `Unexpected error: ${err?.message || err}`,
+    };
+}
+
+// sendResponse + `return true` works in both Firefox and Chromium
+// (Chromium does not use a Promise returned from the listener).
+ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (sender.id !== ext.runtime.id)
+        return false;
+    handle(message)
+        .then((result) => ({ ok: true, ...result }), toResponse)
+        .then(sendResponse);
+    return true;
 });

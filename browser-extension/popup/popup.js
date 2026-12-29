@@ -1,3 +1,4 @@
+import { ext } from '../browser-api.js';
 import { passwordStrength } from '../config.js';
 
 const $ = (id) => document.getElementById(id);
@@ -38,7 +39,7 @@ function setBusy(busy) {
 
 async function send(message) {
     try {
-        const response = await browser.runtime.sendMessage(message);
+        const response = await ext.runtime.sendMessage(message);
         return response ?? { ok: false, message: 'No response from the extension.' };
     } catch (err) {
         return { ok: false, message: err?.message || String(err) };
@@ -165,7 +166,7 @@ async function onCancel() {
 // ------------------------------------------------------------------ init
 
 function openSettings() {
-    browser.runtime.openOptionsPage();
+    ext.runtime.openOptionsPage();
     window.close();
 }
 

@@ -1,7 +1,7 @@
-// Server communication and bookmark tree handling.
+// Server communication and bookmark tree handling (Firefox and Chromium browsers).
 
-export const TOOLBAR_ID = 'toolbar_____';
-export const OTHER_ID = 'unfiled_____';
+import { ext, IS_GECKO } from './browser-api.js';
+
 export const STAGING_TITLE = 'Bookmarks-Sync: import in progress';
 
 const REQUEST_TIMEOUT_MS = 30000;
@@ -99,27 +99,61 @@ export function countBookmarks(node) {
     return (node.children ?? []).reduce((sum, child) => sum + countBookmarks(child), 0);
 }
 
+/**
+ * Locate the toolbar ("Bookmarks bar") and "Other bookmarks" folders.
+ * Firefox uses fixed ids; Chromium browsers use "1"/"2" and, since Chrome 134, mark them with
+ * `folderType`. With account bookmarks enabled Chrome can have a synced and a local-only bar —
+ * the synced one (what follows the user's account) is preferred.
+ */
+export async function resolveRoots() {
+    if (IS_GECKO)
+        return { toolbar: 'toolbar_____', other: 'unfiled_____', separators: true };
+
+    const [root] = await ext.bookmarks.getTree();
+    const top = root?.children ?? [];
+    const ofType = (type) => top.filter((n) => n.folderType === type);
+
+    const bars = ofType('bookmarks-bar');
+    const bar = bars.find((n) => n.syncing) ?? bars[0] ?? top.find((n) => n.id === '1') ?? top[0];
+    const others = ofType('other');
+    const other = others.find((n) => n.syncing === bar?.syncing) ?? others[0]
+        ?? top.find((n) => n.id === '2') ?? top[1];
+
+    if (!bar || !other)
+        throw new SyncError('NO_TOOLBAR', 'Cannot find the bookmarks bar in this browser.');
+    return { toolbar: bar.id, other: other.id, separators: false };
+}
+
 export async function readToolbar() {
-    const [root] = await browser.bookmarks.getSubTree(TOOLBAR_ID);
+    const roots = await resolveRoots();
+    const [root] = await ext.bookmarks.getSubTree(roots.toolbar);
     return serializeNode(root);
 }
 
-async function createNode(node, parentId, stats) {
+async function createNode(node, parentId, stats, roots) {
     if (!node || typeof node !== 'object')
         return;
+    if (node.type === 'separator') {
+        // Chromium has no bookmark separators.
+        if (!roots.separators) {
+            stats.separators++;
+            return;
+        }
+    }
     try {
         if (node.type === 'separator') {
-            await browser.bookmarks.create({ parentId, type: 'separator' });
+            await ext.bookmarks.create({ parentId, type: 'separator' });
         } else if (typeof node.url === 'string') {
-            await browser.bookmarks.create({ parentId, title: String(node.title ?? ''), url: node.url });
+            await ext.bookmarks.create({ parentId, title: String(node.title ?? ''), url: node.url });
             stats.created++;
         } else {
-            const folder = await browser.bookmarks.create({ parentId, title: String(node.title ?? ''), type: 'folder' });
+            // No url = folder in both browsers (Chromium rejects an explicit `type`).
+            const folder = await ext.bookmarks.create({ parentId, title: String(node.title ?? '') });
             for (const child of Array.isArray(node.children) ? node.children : [])
-                await createNode(child, folder.id, stats);
+                await createNode(child, folder.id, stats, roots);
         }
     } catch (err) {
-        // e.g. place:, about: or other URLs Firefox refuses to bookmark via the API
+        // e.g. place:/about: URLs, or URLs one browser accepts and the other refuses
         const skipped = Math.max(1, countBookmarks(node));
         stats.skipped += skipped;
         if (stats.examples.length < 3)
@@ -128,8 +162,8 @@ async function createNode(node, parentId, stats) {
 }
 
 async function findChildFolders(parentId, title) {
-    const children = await browser.bookmarks.getChildren(parentId);
-    return children.filter((c) => c.type === 'folder' && c.title === title);
+    const children = await ext.bookmarks.getChildren(parentId);
+    return children.filter((c) => c.url === undefined && c.type !== 'separator' && c.title === title);
 }
 
 /**
@@ -140,27 +174,28 @@ async function findChildFolders(parentId, title) {
  * If step 1 fails, the temporary folder is removed and the toolbar is untouched.
  */
 export async function replaceToolbar(root) {
-    const stats = { created: 0, skipped: 0, examples: [] };
+    const roots = await resolveRoots();
+    const stats = { created: 0, skipped: 0, separators: 0, examples: [] };
 
-    for (const leftover of await findChildFolders(OTHER_ID, STAGING_TITLE))
-        await browser.bookmarks.removeTree(leftover.id);
+    for (const leftover of await findChildFolders(roots.other, STAGING_TITLE))
+        await ext.bookmarks.removeTree(leftover.id);
 
-    const staging = await browser.bookmarks.create({ parentId: OTHER_ID, title: STAGING_TITLE, type: 'folder' });
+    const staging = await ext.bookmarks.create({ parentId: roots.other, title: STAGING_TITLE });
     try {
         for (const child of Array.isArray(root.children) ? root.children : [])
-            await createNode(child, staging.id, stats);
+            await createNode(child, staging.id, stats, roots);
     } catch (err) {
-        await browser.bookmarks.removeTree(staging.id).catch(() => {});
+        await ext.bookmarks.removeTree(staging.id).catch(() => {});
         throw err;
     }
 
-    for (const old of await browser.bookmarks.getChildren(TOOLBAR_ID))
-        await browser.bookmarks.removeTree(old.id);
+    for (const old of await ext.bookmarks.getChildren(roots.toolbar))
+        await ext.bookmarks.removeTree(old.id);
 
-    const staged = await browser.bookmarks.getChildren(staging.id);
+    const staged = await ext.bookmarks.getChildren(staging.id);
     for (let i = 0; i < staged.length; i++)
-        await browser.bookmarks.move(staged[i].id, { parentId: TOOLBAR_ID, index: i });
+        await ext.bookmarks.move(staged[i].id, { parentId: roots.toolbar, index: i });
 
-    await browser.bookmarks.removeTree(staging.id);
+    await ext.bookmarks.removeTree(staging.id);
     return stats;
 }

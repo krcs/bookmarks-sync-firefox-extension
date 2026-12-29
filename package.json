@@ -1,0 +1,13 @@
+{
+  "name": "bookmarks-sync-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests-node/*.test.mjs\"",
+    "test:e2e": "node tests-e2e/chromium-e2e.mjs",
+    "lint:firefox": "npx web-ext@8 lint --source-dir browser-extension"
+  },
+  "devDependencies": {
+    "playwright": "^1.56.0"
+  }
+}

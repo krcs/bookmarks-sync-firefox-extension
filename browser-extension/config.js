@@ -1,6 +1,8 @@
 // Settings shared by the background script, popup and options page.
 // Only server address, Id and access token are stored. The password never is.
 
+import { ext } from './browser-api.js';
+
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
@@ -44,14 +46,14 @@ export function validateConfig(raw = {}) {
 }
 
 export async function loadConfig() {
-    const stored = await browser.storage.local.get(['server', 'id', 'token']);
+    const stored = await ext.storage.local.get(['server', 'id', 'token']);
     return validateConfig(stored);
 }
 
 export async function saveConfig(raw) {
     const result = validateConfig(raw);
     if (result.ok)
-        await browser.storage.local.set(result.config);
+        await ext.storage.local.set(result.config);
     return result;
 }
 
