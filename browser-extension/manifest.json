@@ -3,7 +3,7 @@
     "name": "Bookmarks-Sync",
     "description": "Encrypts the bookmarks toolbar locally (Argon2id + AES-256-GCM) and syncs it through your own server.",
     "author": "K!2026",
-    "version": "3.0.0",
+    "version": "3.0.1",
 
     "icons": {
         "48": "icons/BookmarkIcon-48.png"
