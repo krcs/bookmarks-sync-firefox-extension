@@ -21,11 +21,23 @@ function showErrors(errors) {
     }
 }
 
+// Keep the form disabled until the stored settings are in, so they cannot overwrite user input.
+function setFormDisabled(disabled) {
+    for (const el of $('form').elements) el.disabled = disabled;
+}
+
+setFormDisabled(true);
 document.addEventListener('DOMContentLoaded', async () => {
-    const stored = await browser.storage.local.get(['server', 'id', 'token']);
-    fields.server.value = String(stored.server ?? '').trim();
-    fields.id.value = stored.id ?? '';
-    fields.token.value = stored.token ?? '';
+    try {
+        const stored = await browser.storage.local.get(['server', 'id', 'token']);
+        fields.server.value = String(stored.server ?? '').trim();
+        fields.id.value = stored.id ?? '';
+        fields.token.value = stored.token ?? '';
+    } catch (err) {
+        setStatus(`Could not load settings: ${err?.message || err}`, 'error');
+    } finally {
+        setFormDisabled(false);
+    }
 });
 
 $('form').addEventListener('submit', async (e) => {
