@@ -1,0 +1,2 @@
+# Vendored files must stay byte-identical so the SHA-256 in README.md matches.
+browser-extension/lib/*.js -text
